@@ -1,0 +1,54 @@
+:root {
+  font-family: 'Vazirmatn', Tahoma, Arial, sans-serif;
+  color: #fff7fd;
+  background: #100914;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+
+  --surface: rgba(31, 17, 38, 0.84);
+  --surface-bright: rgba(46, 25, 55, 0.88);
+  --line: rgba(255, 255, 255, 0.09);
+  --muted: #b7aabd;
+  --pink: #ff54c8;
+  --violet: #ad82ff;
+  --gold: #ffd27b;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+  background: #100914;
+  scroll-behavior: smooth;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 85% 4%, rgba(114, 39, 130, 0.18), transparent 30rem),
+    #100914;
+}
+
+button {
+  font: inherit;
+}
+
+button:focus-visible {
+  outline: 2px solid #ffe6fa;
+  outline-offset: 3px;
+}
+
+::selection {
+  color: #1c0c1e;
+  background: #ff9be1;
+}

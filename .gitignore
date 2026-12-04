@@ -1,0 +1,8 @@
+.gradle/
+.idea/
+local.properties
+.env
+.subscription-codes.txt
+**/build/
+node_modules/
+*.iml

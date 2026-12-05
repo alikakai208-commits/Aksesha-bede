@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(32);
+SELECT plan(47);
 
 SELECT ok(
     (
@@ -32,16 +32,22 @@ SELECT is(
     0,
     'welcome rewards are disabled until configured by an admin'
 );
+SELECT is(
+    (SELECT referral_signup_points FROM public.telegram_loyalty_rules WHERE singleton),
+    25,
+    'each valid referral starts with a 25-point reward'
+);
 
 INSERT INTO public.telegram_users (telegram_id, first_name)
 VALUES
     (910000001, 'Referrer'),
     (910000002, 'Invitee'),
     (910000003, 'Support customer'),
-    (910000004, 'Existing customer');
+    (910000004, 'Existing customer'),
+    (910000005, 'New customer');
 INSERT INTO public.telegram_admins (telegram_id) VALUES (910000009);
 SELECT is(
-    public.update_telegram_loyalty_rules(910000009, 10, 5, 20),
+    public.update_telegram_loyalty_rules(910000009, 10, 25, 0),
     'updated',
     'an active admin can update loyalty rules'
 );
@@ -61,12 +67,12 @@ SELECT is(
 );
 
 SELECT is(
-    public.ensure_telegram_points_wallet(910000002, true) ->> 'status',
+    public.ensure_telegram_points_wallet(910000005, true) ->> 'status',
     'ok',
     'wallet is initialized for a Telegram user'
 );
 SELECT is(
-    public.ensure_telegram_points_wallet(910000002, false) ->> 'balance',
+    public.ensure_telegram_points_wallet(910000005, false) ->> 'balance',
     '10',
     'the configured welcome reward is granted exactly once'
 );
@@ -75,19 +81,56 @@ SELECT is(
     '0',
     'existing users do not receive a new-user welcome reward'
 );
+SELECT ok(
+    public.grant_telegram_points(
+        (SELECT id FROM public.telegram_users WHERE telegram_id = 910000004),
+        10,
+        'manual_adjustment',
+        'test-seed:existing-customer',
+        'Test points'
+    ),
+    'test cancellation points can be added to an existing customer'
+);
+SELECT is(
+    public.create_telegram_order_with_points(910000004, 'monthly', true) ->> 'status',
+    'created',
+    'a customer can reserve points for a discounted order'
+);
+SELECT is(
+    public.cancel_telegram_order(
+        910000004,
+        (
+            SELECT o.id FROM public.telegram_orders o
+            JOIN public.telegram_users u ON u.id = o.telegram_user_id
+            WHERE u.telegram_id = 910000004
+        )
+    ),
+    'cancelled',
+    'cancelling an order releases its point reservation'
+);
+SELECT is(
+    (
+        SELECT w.balance
+        FROM public.telegram_points_wallets w
+        JOIN public.telegram_users u ON u.id = w.telegram_user_id
+        WHERE u.telegram_id = 910000004
+    ),
+    10,
+    'cancellation does not spend the customer’s points'
+);
 SELECT is(
     (
         SELECT pg_catalog.count(*)::integer
         FROM public.telegram_points_transactions t
         JOIN public.telegram_users u ON u.id = t.telegram_user_id
-        WHERE u.telegram_id = 910000002
+        WHERE u.telegram_id = 910000005
           AND t.transaction_type = 'welcome'
     ),
     1,
     'welcome reward has one ledger entry'
 );
 SELECT is(
-    public.ensure_telegram_points_wallet(910000002, false) ->> 'balance',
+    public.ensure_telegram_points_wallet(910000005, false) ->> 'balance',
     '10',
     'rechecking a wallet does not grant another welcome reward'
 );
@@ -96,7 +139,7 @@ SELECT is(
         SELECT pg_catalog.count(*)::integer
         FROM public.telegram_points_transactions t
         JOIN public.telegram_users u ON u.id = t.telegram_user_id
-        WHERE u.telegram_id = 910000002
+        WHERE u.telegram_id = 910000005
           AND t.transaction_type = 'welcome'
     ),
     1,
@@ -123,13 +166,65 @@ SELECT is(
         JOIN public.telegram_users u ON u.id = w.telegram_user_id
         WHERE u.telegram_id = 910000001
     ),
-    5,
+    25,
     'referrer signup reward is credited once'
 );
+SELECT ok(
+    public.grant_telegram_points(
+        (SELECT id FROM public.telegram_users WHERE telegram_id = 910000002),
+        80,
+        'manual_adjustment',
+        'test-seed:invitee',
+        'Test points'
+    ),
+    'test purchase points can be added to the invitee wallet'
+);
 SELECT is(
-    public.create_telegram_order(910000002, 'monthly') ->> 'status',
+    public.create_telegram_order_with_points(910000002, 'monthly', true) ->> 'status',
     'created',
-    'invited user can create a purchase order'
+    'invited user can create a discounted purchase order'
+);
+SELECT is(
+    (
+        SELECT amount_toman FROM public.telegram_orders o
+        JOIN public.telegram_users u ON u.id = o.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    4000::bigint,
+    'the server calculates the remaining payment after the points discount'
+);
+SELECT is(
+    (
+        SELECT points_used FROM public.telegram_orders o
+        JOIN public.telegram_users u ON u.id = o.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    59::integer,
+    'redemption is capped so an order always has a positive payment amount'
+);
+SELECT is(
+    (
+        SELECT point_discount_toman FROM public.telegram_orders o
+        JOIN public.telegram_users u ON u.id = o.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    295000::bigint,
+    'each redeemed point is worth exactly 5000 toman'
+);
+SELECT is(
+    public.adjust_telegram_points(910000009, 910000002, -22, 'reserved points test'),
+    'points_reserved',
+    'admins cannot deduct points reserved for an open order'
+);
+SELECT is(
+    (
+        SELECT w.balance
+        FROM public.telegram_points_wallets w
+        JOIN public.telegram_users u ON u.id = w.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    80,
+    'points are reserved, not spent, while waiting for payment'
 );
 SELECT is(
     public.submit_telegram_payment(
@@ -165,6 +260,38 @@ SELECT is(
         SELECT w.balance
         FROM public.telegram_points_wallets w
         JOIN public.telegram_users u ON u.id = w.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    21,
+    'points are deducted atomically only after payment approval'
+);
+SELECT is(
+    (
+        SELECT w.lifetime_spent
+        FROM public.telegram_points_wallets w
+        JOIN public.telegram_users u ON u.id = w.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    59::bigint,
+    'the wallet records redeemed points as lifetime spending'
+);
+SELECT is(
+    (
+        SELECT pg_catalog.count(*)::integer
+        FROM public.telegram_points_transactions t
+        JOIN public.telegram_users u ON u.id = t.telegram_user_id
+        WHERE u.telegram_id = 910000002
+          AND t.transaction_type = 'purchase_redemption'
+          AND t.amount = -59
+    ),
+    1,
+    'redemption creates one immutable negative ledger entry'
+);
+SELECT is(
+    (
+        SELECT w.balance
+        FROM public.telegram_points_wallets w
+        JOIN public.telegram_users u ON u.id = w.telegram_user_id
         WHERE u.telegram_id = 910000001
     ),
     25,
@@ -183,6 +310,16 @@ SELECT is(
     ),
     'already_approved',
     'repeated approval cannot grant referral points again'
+);
+SELECT is(
+    (
+        SELECT w.balance
+        FROM public.telegram_points_wallets w
+        JOIN public.telegram_users u ON u.id = w.telegram_user_id
+        WHERE u.telegram_id = 910000002
+    ),
+    21,
+    'repeated approval does not consume points a second time'
 );
 
 SELECT is(

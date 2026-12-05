@@ -120,7 +120,7 @@ const handler = withSupabase(
           head: true,
         }).eq("is_active", true),
         context.supabaseAdmin.from("telegram_orders").select(
-          "id,order_number,plan_title_snapshot,amount_toman,status,created_at",
+          "id,order_number,plan_title_snapshot,amount_toman,points_used,point_discount_toman,status,created_at",
         ).order("created_at", { ascending: false }).limit(8),
         context.supabaseAdmin.from("telegram_support_tickets").select("id", {
           count: "exact",
@@ -154,7 +154,7 @@ const handler = withSupabase(
       const { data, error } = await context.supabaseAdmin
         .from("telegram_orders")
         .select(
-          "id,order_number,plan_title_snapshot,amount_toman,status,created_at,telegram_users!telegram_orders_telegram_user_id_fkey(telegram_id,username,first_name),telegram_payment_submissions(transaction_reference,customer_note,submitted_at)",
+          "id,order_number,plan_title_snapshot,amount_toman,points_used,point_discount_toman,status,created_at,telegram_users!telegram_orders_telegram_user_id_fkey(telegram_id,username,first_name),telegram_payment_submissions(transaction_reference,customer_note,submitted_at)",
         )
         .order("created_at", { ascending: false })
         .limit(50);
@@ -254,6 +254,9 @@ const handler = withSupabase(
       }
       if (data === "insufficient_points") {
         return errorResponse(409, "موجودی کاربر برای کم‌کردن این مقدار کافی نیست.");
+      }
+      if (data === "points_reserved") {
+        return errorResponse(409, "این امتیازها برای سفارش باز رزرو شده‌اند و فعلاً قابل کسر نیستند.");
       }
       if (data !== "adjusted") {
         return errorResponse(data === "user_unavailable" ? 404 : 400, "اصلاح امتیاز مجاز نیست.");

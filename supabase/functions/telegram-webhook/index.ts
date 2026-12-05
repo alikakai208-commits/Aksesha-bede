@@ -66,6 +66,8 @@ type OrderResult = {
   order_number?: number;
   plan_title?: string;
   amount_toman?: number;
+  points_used?: number;
+  point_discount_toman?: number;
   order_status?: string;
 };
 type PaymentSettings = {
@@ -256,6 +258,12 @@ function parseOrderResult(value: unknown): OrderResult | null {
       : {}),
     ...(typeof record.amount_toman === "number"
       ? { amount_toman: record.amount_toman }
+      : {}),
+    ...(typeof record.points_used === "number"
+      ? { points_used: record.points_used }
+      : {}),
+    ...(typeof record.point_discount_toman === "number"
+      ? { point_discount_toman: record.point_discount_toman }
       : {}),
     ...(typeof record.order_status === "string"
       ? { order_status: record.order_status }
@@ -473,6 +481,7 @@ async function showPlanDetails(
   context: SupabaseContext,
   botToken: string,
   chatId: number,
+  userId: string,
   planKey: string,
 ): Promise<void> {
   if (!/^[a-z0-9_]{2,40}$/.test(planKey)) {
@@ -496,6 +505,21 @@ async function showPlanDetails(
     return;
   }
 
+  const points = await loadPointsBalance(context, userId);
+  const redeemablePoints = Math.min(
+    points.available,
+    Math.floor((plan.price_toman - 1) / 5000),
+  );
+  const pointsSummary = points.available > 0
+    ? `\nامتیاز قابل استفاده: <b>${points.available.toLocaleString("fa-IR")}</b> · ارزش هر امتیاز ${formatToman(5000)}`
+    : "";
+  const pointsOption = redeemablePoints > 0
+    ? [{
+      text: `استفاده از ${redeemablePoints.toLocaleString("fa-IR")} امتیاز · تخفیف ${formatToman(redeemablePoints * 5000)}`,
+      callback_data: `shop:buy_points:${plan.plan_key}`,
+    }]
+    : null;
+
   await sendMessage(
     botToken,
     chatId,
@@ -505,11 +529,12 @@ async function showPlanDetails(
       formatToman(plan.price_toman)
     }</b>\n\n${
       escapeHtml(plan.description)
-    }\n\nپس از پرداخت، رسید به‌صورت خصوصی برای بررسی ارسال می‌شود.`,
+    }${pointsSummary}\n\nپس از پرداخت، رسید به‌صورت خصوصی برای بررسی ارسال می‌شود.`,
     {
       inline_keyboard: [
+        ...(pointsOption ? [pointsOption] : []),
         [{
-          text: "تأیید و ادامهٔ خرید",
+          text: pointsOption ? "ادامه بدون مصرف امتیاز" : "تأیید و ادامهٔ خرید",
           callback_data: `shop:buy:${plan.plan_key}`,
         }],
         [{ text: "بازگشت به پلن‌ها", callback_data: "shop:plans" }],
@@ -624,16 +649,24 @@ async function sendOrderPaymentInstructions(
       ? `👤 به نام: <b>${escapeHtml(paymentSettings.card_holder)}</b>`
       : null,
     "",
+    order.point_discount_toman && order.points_used
+      ? `⭐ تخفیف امتیازی: ${order.points_used.toLocaleString("fa-IR")} امتیاز · <b>${formatToman(order.point_discount_toman)}</b>`
+      : null,
     `💰 مبلغ قابل پرداخت:\n<b>${formatToman(order.amount_toman)}</b>`,
   ].filter((line): line is string => line !== null);
+  const listPrice = order.amount_toman + (order.point_discount_toman ?? 0);
   await sendMessage(
     botToken,
     chatId,
     `🧾 <b>خلاصهٔ سفارش</b>\nشماره سفارش: <b>${
       order.order_number ?? "—"
     }</b>\nپلن: ${escapeHtml(order.plan_title ?? "اشتراک")}\nمبلغ: <b>${
-      formatToman(order.amount_toman)
-    }</b>\n\n${
+      formatToman(listPrice)
+    }</b>${
+      order.points_used && order.point_discount_toman
+        ? `\nامتیاز مصرفی پس از تأیید پرداخت: <b>${order.points_used.toLocaleString("fa-IR")}</b> · تخفیف ${formatToman(order.point_discount_toman)}`
+        : ""
+    }\nمبلغ نهایی: <b>${formatToman(order.amount_toman)}</b>\n\n${
       cardLines.join("\n")
     }\n\nبعد از واریز، شمارهٔ تراکنش را به‌صورت پیام یا تصویر رسید را همین‌جا بفرست. اطلاعات فقط برای بررسی همین سفارش استفاده می‌شود.`,
     {
@@ -657,6 +690,7 @@ async function startOrder(
   botToken: string,
   user: TelegramUser,
   planKey: string,
+  usePoints: boolean,
 ): Promise<void> {
   if (!/^[a-z0-9_]{2,40}$/.test(planKey)) {
     await sendMessage(
@@ -682,10 +716,11 @@ async function startOrder(
   }
 
   const { data, error } = await context.supabaseAdmin.rpc(
-    "create_telegram_order",
+    "create_telegram_order_with_points",
     {
       p_telegram_id: user.id,
       p_plan_key: planKey,
+      p_use_points: usePoints,
     },
   );
   if (error) {
@@ -749,7 +784,7 @@ async function showOrders(
   const { data: orders, error } = await context.supabaseAdmin
     .from("telegram_orders")
     .select(
-      "order_number,plan_title_snapshot,amount_toman,status,created_at",
+      "order_number,plan_title_snapshot,amount_toman,points_used,point_discount_toman,status,created_at",
     )
     .eq("telegram_user_id", profile.id)
     .order("created_at", { ascending: false })
@@ -782,13 +817,16 @@ async function showOrders(
     const amount = typeof order.amount_toman === "number"
       ? formatToman(order.amount_toman)
       : "—";
+    const points = typeof order.points_used === "number" && order.points_used > 0
+      ? ` · ${order.points_used.toLocaleString("fa-IR")} امتیاز مصرف‌شده`
+      : "";
     const status = typeof order.status === "string"
       ? orderStatusLabel(order.status)
       : "نامشخص";
     const date = typeof order.created_at === "string"
       ? new Date(order.created_at).toLocaleDateString("fa-IR")
       : "—";
-    return `• <b>#${orderNumber}</b> · ${planTitle}\n  ${amount} · ${status} · ${date}`;
+    return `• <b>#${orderNumber}</b> · ${planTitle}\n  ${amount}${points} · ${status} · ${date}`;
   }).filter((line): line is string => line !== null);
 
   await sendMessage(
@@ -833,14 +871,17 @@ async function showReferral(
     throw new Error("Could not load referral count.");
   }
 
-  const { data: wallet, error: walletError } = await context.supabaseAdmin
-    .from("telegram_points_wallets")
-    .select("balance")
-    .eq("telegram_user_id", profile.id)
-    .maybeSingle();
-  if (walletError) {
-    console.error("Referral wallet lookup failed:", walletError.message);
-    throw new Error("Could not load referral rewards.");
+  const [points, { data: loyaltyRules, error: rulesError }] = await Promise.all([
+    loadPointsBalance(context, profile.id),
+    context.supabaseAdmin
+      .from("telegram_loyalty_rules")
+      .select("referral_signup_points")
+      .eq("singleton", true)
+      .single(),
+  ]);
+  if (rulesError) {
+    console.error("Referral reward rule lookup failed:", rulesError.message);
+    throw new Error("Could not load referral reward details.");
   }
 
   const inviteLink = `https://t.me/Axseshbot?start=${profile.referral_code}`;
@@ -852,9 +893,11 @@ async function showReferral(
     user.id,
     `<b>لینک دعوت اختصاصی تو</b>\n\n<code>${inviteLink}</code>\n\nتعداد افرادی که با لینک تو وارد ربات شده‌اند: <b>${
       (count ?? 0).toLocaleString("fa-IR")
-    }</b>\nامتیازهای موجود: <b>${
-      Number(wallet?.balance ?? 0).toLocaleString("fa-IR")
-    }</b>\n\nپاداش‌های دعوت برای ثبت‌نام و اولین خرید، طبق تنظیمات مدیر محاسبه می‌شوند.`,
+    }</b>\nامتیاز قابل استفاده: <b>${
+      points.available.toLocaleString("fa-IR")
+    }</b>\n\nبا هر دعوت معتبر <b>${
+      Number(loyaltyRules.referral_signup_points).toLocaleString("fa-IR")
+    } امتیاز</b> می‌گیری؛ هر امتیاز <b>${formatToman(5000)}</b> اعتبار خرید است.`,
     {
       inline_keyboard: [
         [{ text: "اشتراک‌گذاری لینک", url: shareUrl }],
@@ -884,6 +927,38 @@ function supportTicketKeyboard(ticketId: string): InlineKeyboard {
   };
 }
 
+async function loadPointsBalance(
+  context: SupabaseContext,
+  userId: string,
+): Promise<{ balance: number; reserved: number; available: number }> {
+  const [{ data: wallet, error: walletError }, { data: orders, error: ordersError }] =
+    await Promise.all([
+      context.supabaseAdmin
+        .from("telegram_points_wallets")
+        .select("balance")
+        .eq("telegram_user_id", userId)
+        .maybeSingle(),
+      context.supabaseAdmin
+        .from("telegram_orders")
+        .select("points_used")
+        .eq("telegram_user_id", userId)
+        .in("status", ["awaiting_payment", "payment_submitted"]),
+    ]);
+  if (walletError || ordersError) {
+    console.error("Points balance lookup failed:", walletError?.message ?? ordersError?.message);
+    throw new Error("Could not load available points.");
+  }
+  const balance = Number(wallet?.balance ?? 0);
+  const reserved = (orders ?? []).reduce(
+    (total, order) => total + Number(order.points_used ?? 0),
+    0,
+  );
+  if (!Number.isSafeInteger(balance) || !Number.isSafeInteger(reserved)) {
+    throw new Error("Points balance returned an invalid value.");
+  }
+  return { balance, reserved, available: Math.max(balance - reserved, 0) };
+}
+
 async function showPoints(
   context: SupabaseContext,
   botToken: string,
@@ -908,7 +983,16 @@ async function showPoints(
     console.error("Points history lookup failed:", walletError?.message ?? error?.message);
     throw new Error("Could not load points history.");
   }
-  const balance = Number(wallet?.balance ?? 0);
+  const { data: loyaltyRules, error: rulesError } = await context.supabaseAdmin
+    .from("telegram_loyalty_rules")
+    .select("referral_signup_points")
+    .eq("singleton", true)
+    .single();
+  if (rulesError) {
+    console.error("Referral reward rule lookup failed:", rulesError.message);
+    throw new Error("Could not load referral reward details.");
+  }
+  const { reserved, available } = await loadPointsBalance(context, userId);
   const earned = Number(wallet?.lifetime_earned ?? 0);
   const spent = Number(wallet?.lifetime_spent ?? 0);
   const history = (transactions ?? []).map((entry) => {
@@ -920,13 +1004,17 @@ async function showPoints(
   await sendMessage(
     botToken,
     user.id,
-    `<b>باشگاه امتیاز</b>\n\nموجودی: <b>${balance.toLocaleString("fa-IR")}</b>\nدریافتی: ${
+    `<b>باشگاه امتیاز</b>\n\nامتیاز قابل استفاده: <b>${available.toLocaleString("fa-IR")}</b> · معادل ${formatToman(available * 5000)}\nامتیاز رزروشده برای سفارش باز: ${
+      reserved.toLocaleString("fa-IR")
+    }\nارزش هر امتیاز: ${formatToman(5000)}\nدریافتی: ${
       earned.toLocaleString("fa-IR")
     } · مصرفی: ${spent.toLocaleString("fa-IR")}\n\n${
       history.length
         ? `<b>تراکنش‌های اخیر</b>\n${history.join("\n")}`
         : "هنوز تراکنش امتیازی نداری."
-    }\n\nپاداش‌های دعوت طبق قوانین مدیر برای ثبت‌نام و اولین خرید محاسبه می‌شوند.`,
+    }\n\nهر دعوت معتبر ${
+      Number(loyaltyRules.referral_signup_points).toLocaleString("fa-IR")
+    } امتیاز (معادل ${formatToman(Number(loyaltyRules.referral_signup_points) * 5000)}) پاداش دارد. هنگام خرید می‌توانی از امتیازها برای تخفیف استفاده کنی.`,
     {
       inline_keyboard: [
         [{ text: "🤝 دعوت دوستان", callback_data: "shop:invite" }],
@@ -2034,7 +2122,7 @@ function parseCallbackAction(data: string): {
     return { action: data };
   }
   const match =
-    /^(shop:plan|shop:buy|order:cancel|payment:approve|payment:reject|edit:cancel|support:category|support:ticket|support:close):([A-Za-z0-9_-]{1,64})$/
+    /^(shop:plan|shop:buy|shop:buy_points|order:cancel|payment:approve|payment:reject|edit:cancel|support:category|support:ticket|support:close):([A-Za-z0-9_-]{1,64})$/
       .exec(data);
   if (match) {
     return { action: match[1], value: match[2] };
@@ -2387,15 +2475,18 @@ async function handleCallbackQuery(
         context,
         botToken,
         callback.from.id,
+        userRecord.id,
         action.value ?? "",
       );
       return;
     case "shop:buy":
+    case "shop:buy_points":
       await startOrder(
         context,
         botToken,
         callback.from,
         action.value ?? "",
+        action.action === "shop:buy_points",
       );
       return;
     case "order:cancel":

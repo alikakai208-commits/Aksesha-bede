@@ -26,6 +26,8 @@ type AdminOrder = {
   order_number: number
   plan_title_snapshot: string
   amount_toman: number
+  points_used?: number
+  point_discount_toman?: number
   status: string
   created_at: string
 }
@@ -503,7 +505,7 @@ export default function AdminPanel({ initData }: { initData: string }) {
                   onChange={(value) => setLoyaltySettings({ ...loyaltySettings, welcome_points: value })}
                 />
                 <NumberField
-                  label="امتیاز ثبت‌نام دوست دعوت‌شده"
+                  label="امتیاز هر دعوت معتبر"
                   value={loyaltySettings.referral_signup_points}
                   onChange={(value) => setLoyaltySettings({ ...loyaltySettings, referral_signup_points: value })}
                 />
@@ -517,7 +519,7 @@ export default function AdminPanel({ initData }: { initData: string }) {
                 </button>
               </form>
             ) : <p className="admin-empty">تنظیمات امتیاز در دسترس نیست.</p>}
-            <p className="admin-hint">مقدار صفر یعنی آن نوع پاداش غیرفعال است؛ پاداش‌ها برای رویدادهای جدید محاسبه می‌شوند.</p>
+            <p className="admin-hint">ارزش هر امتیاز ۵٬۰۰۰ تومان است؛ ۲۵ امتیاز برابر ۱۲۵٬۰۰۰ تومان تخفیف خرید است. مقدار دعوت در شروع ۲۵ امتیاز است؛ صفر بودن هر پاداش آن را غیرفعال می‌کند.</p>
           </section>
 
           <section className="admin-card">
@@ -683,7 +685,13 @@ function OrderList({ orders }: { orders: AdminOrder[] }) {
               {orderStatus[order.status] ?? order.status}
             </span>
           </div>
-          <span>{order.plan_title_snapshot} · {numberFormat.format(order.amount_toman)} تومان</span>
+          <span>
+            {order.plan_title_snapshot} · {numberFormat.format(order.amount_toman)} تومان
+            {order.points_used ? ` · ${numberFormat.format(order.points_used)} امتیاز` : ''}
+            {order.point_discount_toman
+              ? ` · تخفیف ${numberFormat.format(order.point_discount_toman)} تومان`
+              : ''}
+          </span>
           <time dateTime={order.created_at}>{formatDate(order.created_at)}</time>
         </article>
       ))}

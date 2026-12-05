@@ -4,10 +4,12 @@ import {
   Camera,
   Check,
   ChevronLeft,
+  ChevronRight,
   CircleHelp,
   Crown,
   Gift,
   Heart,
+  Image as ImageIcon,
   MessageCircle,
   ShieldCheck,
   Sparkles,
@@ -15,10 +17,13 @@ import {
   Ticket,
   Users,
   WandSparkles,
+  X,
 } from 'lucide-react'
+import AdminPanel from './AdminPanel'
 import './App.css'
 
 type TelegramWebApp = {
+  initData: string
   ready: () => void
   expand: () => void
   setHeaderColor?: (color: string) => void
@@ -39,6 +44,24 @@ declare global {
 
 const BOT_URL = 'https://t.me/Axseshbot'
 
+const galleryPhotos = [
+  { file: 'file_0000000023f0820a899045a4abc48da7.webp', title: 'نورهای نئونی', description: 'پوستر معرفی با نورهای صورتی و بنفش' },
+  { file: 'file_000000002c248210aa800d80d1f0f80b.webp', title: 'پرترهٔ استودیویی', description: 'نمونهٔ طراحی تبلیغاتی با فضای استودیویی' },
+  { file: 'file_00000000301c824694953640fd0a33cc.webp', title: 'استایل‌های متنوع', description: 'پوستر معرفی با چند استایل تصویری' },
+  { file: 'file_0000000030d4820aade9a40d807aba79.webp', title: 'فضای سینمایی', description: 'ترکیب رنگ بنفش و نورپردازی سینمایی' },
+  { file: 'file_000000003a3482108635dfc479f9db34.webp', title: 'جزئیات در تصویر', description: 'پوستر معرفی با قاب‌های تصویری' },
+  { file: 'file_000000004088820ab714504c34938b9c.webp', title: 'گالری استایل', description: 'چند قاب تصویری با رنگ‌های روشن' },
+  { file: 'file_0000000078a8820aa34a46f2a4ba89d9.webp', title: 'ترکیب رنگی', description: 'پوستر تبلیغاتی با قاب‌های بنفش' },
+  { file: 'file_00000000b7ac820a9c3a65a41049698a.webp', title: 'طراحی اختصاصی', description: 'ترکیب پرتره و طراحی نئونی' },
+  { file: 'file_00000000b9208210a5a76b8632e916bd.webp', title: 'نور و رنگ', description: 'نمونهٔ تبلیغاتی با پس‌زمینهٔ رنگی' },
+  { file: 'file_00000000c4a0820a8e5f49ba784536d5.webp', title: 'قاب‌های تصویری', description: 'چیدمان چند قاب در یک پوستر' },
+  { file: 'file_00000000c8c0820a8bf0a24b20c8627d.webp', title: 'استایل نئونی', description: 'پوستر تصویری با نورهای صورتی' },
+  { file: 'file_00000000d47c8210b5df44b1c8fa08e6.webp', title: 'فضای فانتزی', description: 'ترکیب فانتزی و نورپردازی استودیویی' },
+  { file: 'file_00000000e668820a8ff73a2c2a83c1a9.webp', title: 'رنگ‌های زنده', description: 'پوستر معرفی با چند ترکیب رنگ' },
+  { file: 'file_00000000e8dc8210999f9b298ba734b5.webp', title: 'استایل مجلسی', description: 'قاب‌های تبلیغاتی با رنگ‌های گرم' },
+  { file: 'file_00000000f9fc8210848568f8b0dea9a2.webp', title: 'پرترهٔ ویژه', description: 'پوستر عمودی با قاب‌بندی ویژه' },
+]
+
 const benefits = [
   { icon: WandSparkles, title: 'استایل‌های متنوع', copy: 'ایده‌هایت را به تصویر تبدیل کن' },
   { icon: ShieldCheck, title: 'حریم خصوصی', copy: 'بدون ساخت حساب کاربری در اپ' },
@@ -55,6 +78,7 @@ const shortcuts = [
 
 function App() {
   const [notice, setNotice] = useState(false)
+  const [activePhoto, setActivePhoto] = useState<number | null>(null)
 
   useEffect(() => {
     const telegram = window.Telegram?.WebApp
@@ -63,6 +87,23 @@ function App() {
     telegram?.setHeaderColor?.('#100914')
     telegram?.setBackgroundColor?.('#100914')
   }, [])
+
+  useEffect(() => {
+    if (activePhoto === null) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setActivePhoto(null)
+      if (event.key === 'ArrowLeft') {
+        setActivePhoto((index) => index === null ? null : (index + 1) % galleryPhotos.length)
+      }
+      if (event.key === 'ArrowRight') {
+        setActivePhoto((index) => index === null ? null : (index - 1 + galleryPhotos.length) % galleryPhotos.length)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [activePhoto])
 
   const openBot = (destination = 'menu') => {
     window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light')
@@ -81,6 +122,10 @@ function App() {
       return
     }
     openBot(destination)
+  }
+
+  if (new URLSearchParams(window.location.search).get('admin') === '1') {
+    return <AdminPanel initData={window.Telegram?.WebApp?.initData ?? ''} />
   }
 
   return (
@@ -122,17 +167,13 @@ function App() {
           </button>
         </div>
 
-        <div className="hero-art" aria-label="تصویرسازی انتزاعی دوربین و نورهای رنگی">
-          <div className="orbit orbit-one" />
-          <div className="orbit orbit-two" />
-          <div className="hero-glass">
-            <div className="lens lens-outer">
-              <div className="lens lens-middle">
-                <div className="lens-core" />
-              </div>
-            </div>
-            <div className="glass-sparkle"><Sparkles size={19} /></div>
-          </div>
+        <div className="hero-art" aria-hidden="true">
+          <img
+            className="hero-banner-photo"
+            src={`${import.meta.env.BASE_URL}gallery/${galleryPhotos[0].file}`}
+            alt=""
+            fetchPriority="high"
+          />
           <div className="floating-tag"><Heart size={13} fill="currentColor" /> سبکِ خودت</div>
           <div className="floating-star"><Star size={15} fill="currentColor" /></div>
         </div>
@@ -143,6 +184,47 @@ function App() {
         <span className="notice-dot" />
         خرید و پیگیری سفارش از گفت‌وگوی خصوصی ربات
       </div>
+
+      <section className="section-block gallery-section" aria-labelledby="gallery-title">
+        <div className="section-heading">
+          <div>
+            <p className="section-kicker">گالری عکس‌ها</p>
+            <h2 id="gallery-title">نمونه‌های معرفی عکسش بده</h2>
+          </div>
+          <span className="gallery-total">{galleryPhotos.length} تصویر</span>
+        </div>
+
+        <div className="gallery-grid">
+          {galleryPhotos.map((photo, index) => (
+            <button
+              className="gallery-card"
+              key={photo.file}
+              type="button"
+              aria-label={`نمایش تصویر ${index + 1}: ${photo.description}`}
+              onClick={() => setActivePhoto(index)}
+            >
+              <img
+                src={`${import.meta.env.BASE_URL}gallery/${photo.file}`}
+                alt={photo.description}
+                loading="lazy"
+                decoding="async"
+              />
+              <span className="gallery-card-caption">
+                <strong>{photo.title}</strong>
+                <small>برای دیدن، لمس کن</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="gallery-note">
+          این‌ها تصاویر معرفی سرویس هستند؛ برای سفارش ویرایش عکس خودت از ربات استفاده کن.
+        </div>
+        <button className="primary-button gallery-cta" type="button" onClick={() => openBot('edit')}>
+          <Camera size={16} />
+          درخواست ویرایش عکس
+          <ArrowUpLeft size={17} />
+        </button>
+      </section>
 
       <section className="section-block">
         <div className="section-heading">
@@ -174,8 +256,13 @@ function App() {
           </button>
         </div>
         <div className="membership-art" aria-hidden="true">
-          <div className="membership-orb"><Crown size={30} /></div>
-          <div className="membership-ring" />
+          <img
+            className="membership-banner-photo"
+            src={`${import.meta.env.BASE_URL}gallery/${galleryPhotos[9].file}`}
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
           <Sparkles className="membership-spark" size={18} />
           <Star className="membership-star" size={14} fill="currentColor" />
         </div>
@@ -242,6 +329,52 @@ function App() {
             <button className="dismiss-button" type="button" onClick={() => setNotice(false)}>
               بستن
             </button>
+          </section>
+        </div>
+      )}
+
+      {activePhoto !== null && (
+        <div className="photo-viewer-backdrop" role="presentation" onClick={() => setActivePhoto(null)}>
+          <section
+            className="photo-viewer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`تصویر ${activePhoto + 1} از ${galleryPhotos.length}: ${galleryPhotos[activePhoto].description}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="photo-viewer-header">
+              <span><ImageIcon size={15} /> {activePhoto + 1} از {galleryPhotos.length}</span>
+              <button className="photo-viewer-close" type="button" aria-label="بستن تصویر" onClick={() => setActivePhoto(null)}>
+                <X size={20} />
+              </button>
+            </header>
+            <img
+              className="photo-viewer-image"
+              src={`${import.meta.env.BASE_URL}gallery/${galleryPhotos[activePhoto].file}`}
+              alt={galleryPhotos[activePhoto].description}
+            />
+            <footer className="photo-viewer-footer">
+              <button
+                className="photo-viewer-nav"
+                type="button"
+                aria-label="تصویر قبلی"
+                onClick={() => setActivePhoto((index) => index === null ? null : (index - 1 + galleryPhotos.length) % galleryPhotos.length)}
+              >
+                <ChevronRight size={20} />
+              </button>
+              <div>
+                <strong>{galleryPhotos[activePhoto].title}</strong>
+                <small>{galleryPhotos[activePhoto].description}</small>
+              </div>
+              <button
+                className="photo-viewer-nav"
+                type="button"
+                aria-label="تصویر بعدی"
+                onClick={() => setActivePhoto((index) => index === null ? null : (index + 1) % galleryPhotos.length)}
+              >
+                <ChevronLeft size={20} />
+              </button>
+            </footer>
           </section>
         </div>
       )}

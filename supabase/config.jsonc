@@ -13,6 +13,9 @@
     "miniapp": {
       "verify_jwt": false
     },
+    "admin-dashboard": {
+      "verify_jwt": false
+    },
     "telegram-entrypoint-setup": {
       "verify_jwt": false
     },

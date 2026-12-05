@@ -1,5 +1,8 @@
 {
   "dependencies": {
     "@supabase/server": "^1.10.0"
+  },
+  "devDependencies": {
+    "supabase": "3.5.0"
   }
 }

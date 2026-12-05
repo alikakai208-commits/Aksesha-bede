@@ -1,7 +1,7 @@
 create table public.telegram_loyalty_rules (
     singleton boolean primary key default true check (singleton),
     welcome_points integer not null default 0 check (welcome_points between 0 and 100000),
-    referral_signup_points integer not null default 25 check (referral_signup_points between 0 and 100000),
+    referral_signup_points integer not null default 6 check (referral_signup_points between 0 and 100000),
     referral_purchase_points integer not null default 0 check (referral_purchase_points between 0 and 100000),
     updated_by_telegram_id bigint references public.telegram_admins(telegram_id),
     updated_at timestamptz not null default pg_catalog.clock_timestamp()
@@ -13,14 +13,26 @@ insert into public.telegram_loyalty_rules (
     referral_signup_points,
     referral_purchase_points
 )
-values (true, 0, 25, 0)
+values (true, 0, 6, 0)
 on conflict (singleton) do nothing;
 
 alter table public.telegram_orders
+    add column list_price_toman bigint,
     add column points_used integer not null default 0 check (points_used >= 0),
-    add column point_discount_toman bigint not null default 0 check (point_discount_toman >= 0),
-    add constraint telegram_orders_points_discount_consistency
-        check (point_discount_toman = points_used::bigint * 5000);
+    add column point_discount_toman bigint not null default 0 check (point_discount_toman >= 0);
+
+update public.telegram_orders
+set list_price_toman = amount_toman
+where list_price_toman is null;
+
+alter table public.telegram_orders
+    alter column list_price_toman set not null,
+    add constraint telegram_orders_amount_toman_nonnegative check (amount_toman >= 0),
+    drop constraint telegram_orders_amount_toman_check,
+    add constraint telegram_orders_points_discount_consistency check (
+        point_discount_toman = least(points_used::bigint * 5000, list_price_toman)
+        and amount_toman + point_discount_toman = list_price_toman
+    );
 
 create table public.telegram_points_wallets (
     telegram_user_id uuid primary key
@@ -144,6 +156,9 @@ grant select, insert, update on table
     public.telegram_support_messages
 to service_role;
 grant select, insert on table public.telegram_points_transactions to service_role;
+revoke update, delete, truncate on table
+    public.telegram_points_transactions
+from service_role;
 
 grant usage, select on sequence
     public.telegram_points_transactions_id_seq,
@@ -209,9 +224,12 @@ begin
     if p_use_points then
         v_points_to_use := least(
             v_available_points::bigint,
-            (v_plan.price_toman - 1) / 5000
+            ((v_plan.price_toman - 1) / 5000) + 1
         )::integer;
-        v_discount_toman := v_points_to_use::bigint * 5000;
+        v_discount_toman := least(
+            v_points_to_use::bigint * 5000,
+            v_plan.price_toman
+        );
     end if;
 
     begin
@@ -220,6 +238,7 @@ begin
             plan_key,
             plan_title_snapshot,
             duration_months_snapshot,
+            list_price_toman,
             amount_toman,
             points_used,
             point_discount_toman
@@ -229,6 +248,7 @@ begin
             v_plan.plan_key,
             v_plan.title,
             v_plan.duration_months,
+            v_plan.price_toman,
             v_plan.price_toman - v_discount_toman,
             v_points_to_use,
             v_discount_toman
@@ -248,6 +268,7 @@ begin
             'order_id', v_order.id,
             'order_number', v_order.order_number,
             'plan_title', v_order.plan_title_snapshot,
+            'list_price_toman', v_order.list_price_toman,
             'amount_toman', v_order.amount_toman,
             'points_used', v_order.points_used,
             'point_discount_toman', v_order.point_discount_toman,
@@ -272,12 +293,29 @@ begin
         'order_id', v_order.id,
         'order_number', v_order.order_number,
         'plan_title', v_order.plan_title_snapshot,
+        'list_price_toman', v_order.list_price_toman,
         'amount_toman', v_order.amount_toman,
         'points_used', v_order.points_used,
         'point_discount_toman', v_order.point_discount_toman,
         'order_status', v_order.status
     );
 end;
+$$;
+
+create or replace function public.create_telegram_order(
+    p_telegram_id bigint,
+    p_plan_key text
+)
+returns jsonb
+language sql
+security invoker
+set search_path = ''
+as $$
+    select public.create_telegram_order_with_points(
+        p_telegram_id,
+        p_plan_key,
+        false
+    );
 $$;
 
 create function public.grant_telegram_points(
@@ -746,6 +784,111 @@ begin
 end;
 $$;
 
+create function public.redeem_telegram_points_order(
+    p_telegram_id bigint,
+    p_order_id uuid
+)
+returns text
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+    v_order public.telegram_orders%rowtype;
+    v_wallet public.telegram_points_wallets%rowtype;
+    v_transaction_id bigint;
+    v_referrer_id uuid;
+    v_referral_points integer;
+begin
+    select o.* into v_order
+    from public.telegram_orders o
+    join public.telegram_users u on u.id = o.telegram_user_id
+    where o.id = p_order_id
+      and u.telegram_id = p_telegram_id
+      and not u.is_blocked
+    for update of o;
+    if not found then return 'order_unavailable'; end if;
+    if v_order.amount_toman <> 0
+       or v_order.points_used <= 0
+    then
+        return 'invalid_points_order';
+    end if;
+    if v_order.status in ('approved', 'completed') then
+        return 'already_approved';
+    end if;
+    if v_order.status <> 'awaiting_payment' then
+        return 'invalid_points_order';
+    end if;
+
+    select * into v_wallet
+    from public.telegram_points_wallets
+    where telegram_user_id = v_order.telegram_user_id
+    for update;
+    if not found or v_wallet.balance < v_order.points_used then
+        return 'reserved_points_unavailable';
+    end if;
+
+    insert into public.telegram_points_transactions (
+        telegram_user_id,
+        amount,
+        transaction_type,
+        reference_key,
+        description
+    )
+    values (
+        v_order.telegram_user_id,
+        -v_order.points_used,
+        'purchase_redemption',
+        'purchase:' || p_order_id::text,
+        'مصرف امتیاز برای سفارش #' || v_order.order_number::text
+    )
+    on conflict (telegram_user_id, reference_key) do nothing
+    returning id into v_transaction_id;
+    if v_transaction_id is null then return 'already_redeemed'; end if;
+
+    update public.telegram_points_wallets
+    set balance = balance - v_order.points_used,
+        lifetime_spent = lifetime_spent + v_order.points_used,
+        updated_at = pg_catalog.clock_timestamp()
+    where telegram_user_id = v_order.telegram_user_id;
+
+    update public.telegram_orders
+    set status = 'approved',
+        updated_at = pg_catalog.clock_timestamp()
+    where id = p_order_id;
+
+    select referred_by into v_referrer_id
+    from public.telegram_users
+    where id = v_order.telegram_user_id;
+    if v_referrer_id is not null then
+        select referral_purchase_points into v_referral_points
+        from public.telegram_loyalty_rules
+        where singleton;
+        if coalesce(v_referral_points, 0) > 0 then
+            perform public.grant_telegram_points(
+                v_referrer_id,
+                v_referral_points,
+                'referral_purchase',
+                'referral-purchase:' || v_order.telegram_user_id::text,
+                'پاداش اولین خرید دوست دعوت‌شده'
+            );
+        end if;
+    end if;
+
+    insert into public.telegram_audit_log (order_id, event_type, details)
+    values (
+        p_order_id,
+        'points.order_redeemed',
+        pg_catalog.jsonb_build_object(
+            'telegram_id', p_telegram_id,
+            'points_used', v_order.points_used,
+            'point_discount_toman', v_order.point_discount_toman
+        )
+    );
+    return 'approved';
+end;
+$$;
+
 create function public.open_telegram_support_ticket(
     p_telegram_id bigint,
     p_category text
@@ -1002,6 +1145,8 @@ revoke all on function public.grant_telegram_points(uuid, integer, text, text, t
     from public, anon, authenticated;
 revoke all on function public.create_telegram_order_with_points(bigint, text, boolean)
     from public, anon, authenticated;
+revoke all on function public.redeem_telegram_points_order(bigint, uuid)
+    from public, anon, authenticated;
 revoke all on function public.ensure_telegram_points_wallet(bigint, boolean)
     from public, anon, authenticated;
 revoke all on function public.update_telegram_loyalty_rules(bigint, integer, integer, integer)
@@ -1026,6 +1171,8 @@ revoke all on function public.close_telegram_support_ticket(uuid, bigint, bigint
 grant execute on function public.grant_telegram_points(uuid, integer, text, text, text, bigint)
     to service_role;
 grant execute on function public.create_telegram_order_with_points(bigint, text, boolean)
+    to service_role;
+grant execute on function public.redeem_telegram_points_order(bigint, uuid)
     to service_role;
 grant execute on function public.ensure_telegram_points_wallet(bigint, boolean)
     to service_role;

@@ -65,6 +65,7 @@ type OrderResult = {
   order_id?: string;
   order_number?: number;
   plan_title?: string;
+  list_price_toman?: number;
   amount_toman?: number;
   points_used?: number;
   point_discount_toman?: number;
@@ -255,6 +256,9 @@ function parseOrderResult(value: unknown): OrderResult | null {
       : {}),
     ...(typeof record.plan_title === "string"
       ? { plan_title: record.plan_title }
+      : {}),
+    ...(typeof record.list_price_toman === "number"
+      ? { list_price_toman: record.list_price_toman }
       : {}),
     ...(typeof record.amount_toman === "number"
       ? { amount_toman: record.amount_toman }
@@ -508,14 +512,15 @@ async function showPlanDetails(
   const points = await loadPointsBalance(context, userId);
   const redeemablePoints = Math.min(
     points.available,
-    Math.floor((plan.price_toman - 1) / 5000),
+    Math.ceil(plan.price_toman / 5000),
   );
+  const pointDiscount = Math.min(redeemablePoints * 5000, plan.price_toman);
   const pointsSummary = points.available > 0
     ? `\nامتیاز قابل استفاده: <b>${points.available.toLocaleString("fa-IR")}</b> · ارزش هر امتیاز ${formatToman(5000)}`
     : "";
   const pointsOption = redeemablePoints > 0
     ? [{
-      text: `استفاده از ${redeemablePoints.toLocaleString("fa-IR")} امتیاز · تخفیف ${formatToman(redeemablePoints * 5000)}`,
+      text: `استفاده از ${redeemablePoints.toLocaleString("fa-IR")} امتیاز · تخفیف ${formatToman(pointDiscount)}`,
       callback_data: `shop:buy_points:${plan.plan_key}`,
     }]
     : null;
@@ -654,7 +659,8 @@ async function sendOrderPaymentInstructions(
       : null,
     `💰 مبلغ قابل پرداخت:\n<b>${formatToman(order.amount_toman)}</b>`,
   ].filter((line): line is string => line !== null);
-  const listPrice = order.amount_toman + (order.point_discount_toman ?? 0);
+  const listPrice = order.list_price_toman ??
+    order.amount_toman + (order.point_discount_toman ?? 0);
   await sendMessage(
     botToken,
     chatId,
@@ -754,6 +760,38 @@ async function startOrder(
     return;
   }
 
+  if (order.amount_toman === 0) {
+    if (
+      !order.order_id || !ORDER_ID_PATTERN.test(order.order_id) ||
+      typeof order.points_used !== "number" || order.points_used <= 0
+    ) {
+      throw new Error("Points-only order data is invalid.");
+    }
+    const { data: redemption, error: redemptionError } = await context.supabaseAdmin.rpc(
+      "redeem_telegram_points_order",
+      { p_telegram_id: user.id, p_order_id: order.order_id },
+    );
+    if (redemptionError) {
+      console.error("Points-only order redemption failed:", redemptionError.message);
+      throw new Error("Could not complete the points-only order.");
+    }
+    if (redemption !== "approved" && redemption !== "already_approved") {
+      await sendMessage(
+        botToken,
+        user.id,
+        "مصرف امتیاز برای این سفارش انجام نشد. موجودی امتیازها و وضعیت سفارش را بررسی کن.",
+        backHomeKeyboard(),
+      );
+      return;
+    }
+    const admins = await loadActiveAdmins(context);
+    if (admins.length === 0) {
+      throw new Error("No active admin is available to issue the subscription code.");
+    }
+    await deliverOrderCode(context, botToken, admins[0], order.order_id);
+    return;
+  }
+
   await sendOrderPaymentInstructions(context, botToken, user.id, order);
 }
 
@@ -815,7 +853,9 @@ async function showOrders(
       ? escapeHtml(order.plan_title_snapshot)
       : "اشتراک";
     const amount = typeof order.amount_toman === "number"
-      ? formatToman(order.amount_toman)
+      ? order.amount_toman === 0
+        ? "تکمیل با امتیاز"
+        : formatToman(order.amount_toman)
       : "—";
     const points = typeof order.points_used === "number" && order.points_used > 0
       ? ` · ${order.points_used.toLocaleString("fa-IR")} امتیاز مصرف‌شده`
@@ -2150,10 +2190,15 @@ async function isActiveAdmin(
 async function loadOrderRecipient(
   context: SupabaseContext,
   orderId: string,
-): Promise<{ telegramId: number; orderNumber: number } | null> {
+): Promise<{
+  telegramId: number;
+  orderNumber: number;
+  amountToman: number;
+  pointsUsed: number;
+} | null> {
   const { data: orderData, error: orderError } = await context.supabaseAdmin
     .from("telegram_orders")
-    .select("telegram_user_id,order_number")
+    .select("telegram_user_id,order_number,amount_toman,points_used")
     .eq("id", orderId)
     .maybeSingle();
   if (orderError || !orderData) {
@@ -2162,7 +2207,9 @@ async function loadOrderRecipient(
   }
   if (
     typeof orderData.telegram_user_id !== "string" ||
-    typeof orderData.order_number !== "number"
+    typeof orderData.order_number !== "number" ||
+    typeof orderData.amount_toman !== "number" ||
+    typeof orderData.points_used !== "number"
   ) {
     throw new Error("Order recipient data is invalid.");
   }
@@ -2181,6 +2228,8 @@ async function loadOrderRecipient(
   return {
     telegramId: userData.telegram_id,
     orderNumber: orderData.order_number,
+    amountToman: orderData.amount_toman,
+    pointsUsed: orderData.points_used,
   };
 }
 
@@ -2204,6 +2253,7 @@ async function deliverOrderCode(
   if (!recipient) {
     throw new Error("Order recipient was not found.");
   }
+  const isPointsOrder = recipient.amountToman === 0 && recipient.pointsUsed > 0;
   const newCode = generateActivationCode();
   const encrypted = await encryptActivationCode(
     newCode,
@@ -2256,10 +2306,13 @@ async function deliverOrderCode(
     orderId,
     encodedKey,
   );
+  const pointsSpentMessage = isPointsOrder
+    ? `\n\n⭐ ${recipient.pointsUsed.toLocaleString("fa-IR")} امتیاز از موجودی‌ات کم شد.`
+    : "";
   await sendMessage(
     botToken,
     recipient.telegramId,
-    `✅ پرداخت سفارش <b>#${recipient.orderNumber}</b> تأیید شد.\n\nکد فعال‌سازی تو:\n<code>${code}</code>\n\nکد را در اپ «عکسش بده» وارد کن. این کد فقط یک‌بار قابل استفاده است و پس از تحویل، دوباره از ربات قابل بازیابی نیست.`,
+    `${isPointsOrder ? "🎉 سفارش با امتیازها تکمیل شد." : "✅ پرداخت سفارش تأیید شد."} <b>#${recipient.orderNumber}</b>${pointsSpentMessage}\n\nکد فعال‌سازی تو:\n<code>${code}</code>\n\nکد را در اپ «عکسش بده» وارد کن. این کد فقط یک‌بار قابل استفاده است و پس از تحویل، دوباره از ربات قابل بازیابی نیست.`,
   );
 
   const { data: delivered, error: deliveryError } = await context.supabaseAdmin
@@ -2277,7 +2330,9 @@ async function deliverOrderCode(
   await sendMessage(
     botToken,
     adminId,
-    `پرداخت سفارش #${recipient.orderNumber} تأیید شد و کد به مشتری ارسال شد.`,
+    isPointsOrder
+      ? `سفارش امتیازی #${recipient.orderNumber} تکمیل شد و کد به مشتری ارسال شد.`
+      : `پرداخت سفارش #${recipient.orderNumber} تأیید شد و کد به مشتری ارسال شد.`,
   );
 }
 

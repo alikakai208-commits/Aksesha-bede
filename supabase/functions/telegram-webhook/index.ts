@@ -45,6 +45,7 @@ type InlineKeyboardButton = {
   text: string;
   callback_data?: string;
   url?: string;
+  copy_text?: { text: string };
 };
 type InlineKeyboard = {
   inline_keyboard: Array<Array<InlineKeyboardButton>>;
@@ -68,7 +69,7 @@ type OrderResult = {
 };
 type PaymentSettings = {
   card_number: string;
-  card_holder: string;
+  card_holder?: string;
   bank_name?: string;
 };
 
@@ -255,11 +256,7 @@ function parsePaymentSettings(value: unknown): PaymentSettings | null {
   const settings = asRecord(record?.setting_value);
   const rawCardNumber = settings?.card_number;
   const cardHolder = settings?.card_holder;
-  if (
-    typeof rawCardNumber !== "string" ||
-    typeof cardHolder !== "string" ||
-    cardHolder.trim().length < 2
-  ) {
+  if (typeof rawCardNumber !== "string") {
     return null;
   }
   const cardNumber = rawCardNumber.replace(/[\s-]/g, "");
@@ -268,7 +265,9 @@ function parsePaymentSettings(value: unknown): PaymentSettings | null {
   }
   return {
     card_number: cardNumber.replace(/(\d{4})(?=\d)/g, "$1-"),
-    card_holder: cardHolder.trim(),
+    ...(typeof cardHolder === "string" && cardHolder.trim().length >= 2
+      ? { card_holder: cardHolder.trim() }
+      : {}),
     ...(typeof settings?.bank_name === "string" &&
         settings.bank_name.trim().length > 0
       ? { bank_name: settings.bank_name.trim() }
@@ -554,6 +553,13 @@ async function sendOrderPaymentInstructions(
     );
     return;
   }
+  if (
+    typeof order.amount_toman !== "number" ||
+    !Number.isSafeInteger(order.amount_toman) ||
+    order.amount_toman <= 0
+  ) {
+    throw new Error("Order creation returned an invalid payment amount.");
+  }
 
   const paymentSettings = await loadPaymentSettings(context);
   if (!paymentSettings) {
@@ -567,11 +573,18 @@ async function sendOrderPaymentInstructions(
   }
 
   const cardLines = [
+    "╭━━━━━━━━━━━━━━━━━━╮",
+    "      💳 <b>کارت پرداخت اشتراک</b>",
+    "╰━━━━━━━━━━━━━━━━━━╯",
     paymentSettings.bank_name
       ? `🏦 ${escapeHtml(paymentSettings.bank_name)}`
       : null,
-    `💳 <code>${paymentSettings.card_number}</code>`,
-    `👤 ${escapeHtml(paymentSettings.card_holder)}`,
+    `🔢 شماره کارت:\n<code>${paymentSettings.card_number}</code>`,
+    paymentSettings.card_holder
+      ? `👤 به نام: <b>${escapeHtml(paymentSettings.card_holder)}</b>`
+      : null,
+    "",
+    `💰 مبلغ قابل پرداخت:\n<b>${formatToman(order.amount_toman)}</b>`,
   ].filter((line): line is string => line !== null);
   await sendMessage(
     botToken,
@@ -579,15 +592,22 @@ async function sendOrderPaymentInstructions(
     `🧾 <b>خلاصهٔ سفارش</b>\nشماره سفارش: <b>${
       order.order_number ?? "—"
     }</b>\nپلن: ${escapeHtml(order.plan_title ?? "اشتراک")}\nمبلغ: <b>${
-      formatToman(order.amount_toman ?? 0)
-    }</b>\n\n<b>پرداخت به کارت زیر:</b>\n${
+      formatToman(order.amount_toman)
+    }</b>\n\n${
       cardLines.join("\n")
     }\n\nبعد از واریز، شمارهٔ تراکنش را به‌صورت پیام یا تصویر رسید را همین‌جا بفرست. اطلاعات فقط برای بررسی همین سفارش استفاده می‌شود.`,
     {
-      inline_keyboard: [[{
-        text: "لغو سفارش",
-        callback_data: `order:cancel:${order.order_id}`,
-      }], [{ text: "⌂ منوی اصلی", callback_data: "shop:home" }]],
+      inline_keyboard: [
+        [{
+          text: "📋 کپی شماره کارت",
+          copy_text: { text: paymentSettings.card_number.replaceAll("-", "") },
+        }],
+        [{
+          text: "لغو سفارش",
+          callback_data: `order:cancel:${order.order_id}`,
+        }],
+        [{ text: "⌂ منوی اصلی", callback_data: "shop:home" }],
+      ],
     },
   );
 }

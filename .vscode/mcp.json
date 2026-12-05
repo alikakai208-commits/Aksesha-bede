@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=lertbxnagpraijwhbfii&features=database%2Cdebugging%2Cdevelopment%2Cfunctions%2Cstorage%2Cdocs"
+    }
+  }
+}

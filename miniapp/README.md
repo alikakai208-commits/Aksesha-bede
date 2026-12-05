@@ -1,32 +1,34 @@
-# React + TypeScript + Vite
+# مینی‌اپ عکسش بده
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+مینی‌اپ فارسی و راست‌چین عکسش بده برای نمایش سرویس، گالری تصاویر معرفی، راهنمای دسترسی و رفتن به ربات تلگرام برای خرید، ثبت سفارش و پشتیبانی.
 
-Currently, two official plugins are available:
+## اجرا و ساخت
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+از ریشهٔ مخزن:
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm ci --prefix miniapp
+npm run dev --prefix miniapp
+npm run build --prefix miniapp
+npm run lint --prefix miniapp
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+خروجی انتشار در `miniapp/dist` ساخته می‌شود. مسیر پایهٔ Vite نسبی است تا برنامه هم در مسیر ریشه و هم در زیرمسیر GitHub Pages کار کند.
+
+## تصاویر و گالری
+
+- تصاویر ورودی در پوشهٔ `miniappjpj` نگه‌داری می‌شوند.
+- نسخه‌های بهینه‌شدهٔ WebP در `public/gallery` قرار دارند تا حجم دانلود کمتر و بارگذاری بندانگشتی‌ها تنبل باشد.
+- گالری هر ۱۵ تصویر معرفی را نشان می‌دهد. با لمس تصویر، نمایشگر بزرگ باز می‌شود؛ بستن با دکمه یا کلید Escape و جابه‌جایی با دکمه‌ها یا کلیدهای جهت انجام می‌شود.
+- تصاویر در خود برنامه ذخیره می‌شوند؛ برای جایگزینی، فایل‌های گالری و فهرست تصاویر در `src/App.tsx` را همگام نگه دارید.
+
+## اتصال به تلگرام
+
+خرید اشتراک، پیگیری سفارش، دعوت و درخواست ویرایش عکس در گفت‌وگوی خصوصی `@Axseshbot` انجام می‌شود. مینی‌اپ پرداخت یا ویرایش عکس را خودش اجرا نمی‌کند. برای امتحان روی دسکتاپ نیز دکمه‌ها ربات را در زبانهٔ جدید باز می‌کنند.
+
+## پنل مدیریت
+
+- مسیر `?admin=1` داشبورد مدیریتی را باز می‌کند؛ آن را فقط از داخل Mini App تلگرام باز کنید تا `initData` امضاشده در دسترس باشد.
+- هنگام build، مقدارهای `SUPABASE_URL` و `SUPABASE_PUBLISHABLE_KEY` از فایل `.env` ریشهٔ مخزن خوانده می‌شوند. کلید publishable برای کد مرورگر است؛ هرگز `service_role` یا توکن ربات را به متغیرهای `VITE_` یا کد فرانت‌اند ندهید.
+- Edge Function به‌تنهایی امضای Telegram `initData`، تازگی آن و عضویت در فهرست `telegram_admins` را بررسی می‌کند. شناسهٔ کلاینتی یا `initDataUnsafe` مبنای دسترسی نیست.
+- داشبورد فعلی فقط آمار، سفارش‌ها، پلن‌ها و جست‌وجوی کاربر را نمایش می‌دهد؛ تأیید پرداخت همچنان از جریان مدیریتی موجود در ربات انجام می‌شود.
